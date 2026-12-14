@@ -8,6 +8,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -24,6 +25,7 @@ class PlatformConfirmationOutcomeTrackerTest {
         assertNull(tracker.outcome(34378710).first())
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `waiting caller receives the published decision`() = runTest(UnconfinedTestDispatcher()) {
         val tracker = PlatformConfirmationOutcomeTracker()
