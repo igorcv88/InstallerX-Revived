@@ -38,6 +38,12 @@ enum class OperationType {
 enum class OperationStatus {
     SUCCESS,
     FAILED,
+
+    /**
+     * A platform session confirmation was approved, but the installation outcome was not observed.
+     * Approval alone does not prove that the package was installed.
+     */
+    APPROVED,
 }
 
 enum class VersionChange {

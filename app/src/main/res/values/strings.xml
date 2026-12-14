@@ -51,6 +51,7 @@
     <string name="history_operation_session_confirm">Session</string>
     <string name="history_status_success">Success</string>
     <string name="history_status_failed">Failed</string>
+    <string name="history_status_approved">Approved</string>
     <string name="history_version_fresh_install">Fresh install</string>
     <string name="history_version_update">Update</string>
     <string name="history_version_downgrade">Downgrade</string>

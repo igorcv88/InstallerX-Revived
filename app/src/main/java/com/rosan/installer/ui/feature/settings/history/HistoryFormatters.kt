@@ -25,6 +25,7 @@ fun OperationType.labelRes(): Int = when (this) {
 fun OperationStatus.labelRes(): Int = when (this) {
     OperationStatus.SUCCESS -> R.string.history_status_success
     OperationStatus.FAILED -> R.string.history_status_failed
+    OperationStatus.APPROVED -> R.string.history_status_approved
 }
 
 @StringRes

@@ -48,6 +48,7 @@
     <string name="history_operation_session_confirm">会话</string>
     <string name="history_status_success">成功</string>
     <string name="history_status_failed">失败</string>
+    <string name="history_status_approved">已批准</string>
     <string name="history_version_fresh_install">全新安装</string>
     <string name="history_version_update">升级</string>
     <string name="history_version_downgrade">降级</string>

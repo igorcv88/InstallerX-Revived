@@ -428,10 +428,10 @@ private fun EmptyHistory(isHistoryEnabled: Boolean, modifier: Modifier = Modifie
 
 @Composable
 private fun HistoryRecordBriefCard(record: OperationHistoryModel, showIndicator: Boolean, onClick: () -> Unit) {
-    val statusColor = if (record.status == OperationStatus.SUCCESS) {
-        MiuixTheme.colorScheme.primary
-    } else {
-        MiuixTheme.colorScheme.error
+    val statusColor = when (record.status) {
+        OperationStatus.SUCCESS -> MiuixTheme.colorScheme.primary
+        OperationStatus.APPROVED -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+        OperationStatus.FAILED -> MiuixTheme.colorScheme.error
     }
     val badgeType = record.historyBadgeType(LocalContext.current.packageName)
     val badgeColor = if (badgeType == HistoryBadgeType.DOWNGRADE) {
