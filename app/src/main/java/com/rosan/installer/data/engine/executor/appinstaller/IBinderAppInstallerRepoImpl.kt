@@ -146,6 +146,14 @@ abstract class IBinderAppInstallerRepoImpl(
     override suspend fun approveSession(config: ConfigModel, sessionId: Int, granted: Boolean) {
         val packageInstaller = resolvePackageInstallerBinder()
 
+        // setPermissionsResult ignores unknown or destroyed sessions without an error, so make sure
+        // the session still exists before reporting the decision as delivered.
+        val sessionExists = packageInstaller.getSessionInfo(sessionId) != null
+        if (SessionApprovalGuard.decide(sessionId, granted, sessionExists) == SessionApprovalGuard.Decision.SKIP_DENIAL) {
+            Timber.d("Session $sessionId no longer exists; nothing to deny.")
+            return
+        }
+
         try {
             Timber.d("Approving session $sessionId (granted: $granted) via Binder wrapper")
 
