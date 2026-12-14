@@ -13,8 +13,6 @@ import androidx.annotation.RequiresApi
 import androidx.lifecycle.lifecycleScope
 import com.rosan.installer.domain.session.model.PlatformConfirmationOutcome
 import com.rosan.installer.domain.session.repository.InstallerSessionManager
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -35,31 +33,22 @@ import timber.log.Timber
  * returns it like the platform installer: [RESULT_OK] once the approval was submitted, otherwise
  * [RESULT_CANCELED]. The installation result itself is still delivered by the platform.
  *
- * If the caller's task comes back to the front while no decision was made, the request is
- * forwarded again so the confirmation UI reappears; the pending session is not cancelled.
+ * No timers or retries are used: every way the confirmation UI can end publishes an outcome
+ * (approve/deny, InstallerActivity's existing leave handling, or the repository closing), and this
+ * activity returns as soon as that outcome exists.
  */
 class SessionConfirmActivity :
     ComponentActivity(),
     KoinComponent {
     private companion object {
         const val KEY_FORWARDED = "forwarded"
-        const val KEY_REFORWARD_COUNT = "reforward_count"
-
-        // Lets a decision published while the confirmation UI was closing arrive first.
-        const val UNCOVERED_SETTLE_MS = 300L
-
-        // Guards against a confirmation UI that keeps closing without reporting a decision.
-        const val MAX_REFORWARDS = 3
     }
 
     private val sessionManager: InstallerSessionManager by inject()
 
     private var platformSessionId = -1
     private var forwarded = false
-    private var pausedAfterForward = false
-    private var reforwardCount = 0
     private var resultDelivered = false
-    private var uncoveredJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -72,7 +61,6 @@ class SessionConfirmActivity :
         }
 
         forwarded = savedInstanceState?.getBoolean(KEY_FORWARDED) == true
-        reforwardCount = savedInstanceState?.getInt(KEY_REFORWARD_COUNT) ?: 0
         if (forwarded && !sessionManager.isPlatformConfirmationTracked(platformSessionId)) {
             // The process was recreated: nothing is left that could deliver a decision.
             Timber.w("SessionConfirmActivity: Lost confirmation state for session $platformSessionId")
@@ -106,44 +94,15 @@ class SessionConfirmActivity :
 
     override fun onResume() {
         super.onResume()
-        if (!pausedAfterForward || resultDelivered) return
-        // The caller's task is in front again (for example through Recents) while the platform
-        // session still waits for a decision. Like the platform installer, keep the request alive
-        // and bring the confirmation UI back instead of cancelling a valid session.
-        uncoveredJob?.cancel()
-        uncoveredJob = lifecycleScope.launch {
-            delay(UNCOVERED_SETTLE_MS)
-            sessionManager.currentPlatformConfirmationOutcome(platformSessionId)?.let {
-                finishWithOutcome(it)
-                return@launch
-            }
-            if (reforwardCount >= MAX_REFORWARDS) {
-                Timber.w(
-                    "SessionConfirmActivity: Confirmation UI for session $platformSessionId closed " +
-                        "$reforwardCount times without a decision. Returning RESULT_CANCELED.",
-                )
-                finishWithOutcome(null)
-                return@launch
-            }
-            reforwardCount++
-            Timber.d("SessionConfirmActivity: Bringing back confirmation for session $platformSessionId ($reforwardCount)")
-            val started = runCatching { startActivity(createForwardIntent()) }
-                .onFailure { Timber.e(it, "SessionConfirmActivity: Failed to bring back session $platformSessionId") }
-                .isSuccess
-            if (!started) finishWithOutcome(null)
+        // The outcome may already be published when this activity comes back to the front;
+        // otherwise the collector started in onCreate delivers it.
+        if (!resultDelivered && forwarded) {
+            sessionManager.currentPlatformConfirmationOutcome(platformSessionId)?.let { finishWithOutcome(it) }
         }
-    }
-
-    override fun onPause() {
-        super.onPause()
-        uncoveredJob?.cancel()
-        uncoveredJob = null
-        if (forwarded) pausedAfterForward = true
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(KEY_FORWARDED, forwarded)
-        outState.putInt(KEY_REFORWARD_COUNT, reforwardCount)
         super.onSaveInstanceState(outState)
     }
 
@@ -160,7 +119,6 @@ class SessionConfirmActivity :
     private fun finishWithOutcome(outcome: PlatformConfirmationOutcome?) {
         if (resultDelivered) return
         resultDelivered = true
-        uncoveredJob?.cancel()
         Timber.d("SessionConfirmActivity: Returning outcome=$outcome for session $platformSessionId")
         setResult(if (outcome == PlatformConfirmationOutcome.APPROVED) RESULT_OK else RESULT_CANCELED)
         if (platformSessionId != -1) sessionManager.releasePlatformConfirmation(platformSessionId)
