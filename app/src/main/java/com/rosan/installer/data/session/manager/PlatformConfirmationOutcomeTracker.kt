@@ -49,6 +49,8 @@ internal class PlatformConfirmationOutcomeTracker(private val maxEntries: Int = 
         .map { (it[sessionId] as? Entry.Done)?.outcome }
         .distinctUntilChanged()
 
+    fun currentOutcome(sessionId: Int): PlatformConfirmationOutcome? = (entries.value[sessionId] as? Entry.Done)?.outcome
+
     fun release(sessionId: Int) {
         entries.update { current ->
             if (current[sessionId] is Entry.Done) current - sessionId else current

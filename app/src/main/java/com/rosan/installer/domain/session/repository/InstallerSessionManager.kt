@@ -21,5 +21,6 @@ interface InstallerSessionManager {
     fun isPlatformConfirmationTracked(sessionId: Int): Boolean
     fun publishPlatformConfirmationOutcome(sessionId: Int, outcome: PlatformConfirmationOutcome)
     fun platformConfirmationOutcome(sessionId: Int): Flow<PlatformConfirmationOutcome?>
+    fun currentPlatformConfirmationOutcome(sessionId: Int): PlatformConfirmationOutcome?
     fun releasePlatformConfirmation(sessionId: Int)
 }

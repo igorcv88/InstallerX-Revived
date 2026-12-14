@@ -4,6 +4,7 @@ package com.rosan.installer.data.session.manager
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import androidx.core.content.ContextCompat
 import com.rosan.installer.data.session.repository.InstallerSessionRepositoryImpl
 import com.rosan.installer.domain.session.model.ConfirmationState
@@ -94,6 +95,16 @@ class InstallerSessionManagerImpl(private val context: Context) : InstallerSessi
 
     override fun enqueueForegroundConfirmation(intent: Intent, callerUid: Int) {
         synchronized(foregroundConfirmationQueue) {
+            val platformSessionId = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+            // A confirmation that is brought back to the front again must not be queued twice.
+            if (platformSessionId != -1 &&
+                foregroundConfirmationQueue.any { (queued, _) ->
+                    queued.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) == platformSessionId
+                }
+            ) {
+                Timber.d("InstallerSessionManager: Confirmation $platformSessionId is already queued.")
+                return
+            }
             foregroundConfirmationQueue.addLast(Intent(intent) to callerUid)
             Timber.d(
                 "InstallerSessionManager: Confirmation deferred. " +
@@ -138,6 +149,8 @@ class InstallerSessionManagerImpl(private val context: Context) : InstallerSessi
     }
 
     override fun platformConfirmationOutcome(sessionId: Int): Flow<PlatformConfirmationOutcome?> = platformConfirmations.outcome(sessionId)
+
+    override fun currentPlatformConfirmationOutcome(sessionId: Int): PlatformConfirmationOutcome? = platformConfirmations.currentOutcome(sessionId)
 
     override fun releasePlatformConfirmation(sessionId: Int) {
         platformConfirmations.release(sessionId)

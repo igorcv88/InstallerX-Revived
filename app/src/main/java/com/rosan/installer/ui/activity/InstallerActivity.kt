@@ -34,6 +34,7 @@ import com.rosan.installer.domain.device.provider.DeviceCapabilityProvider
 import com.rosan.installer.domain.device.provider.PermissionChecker
 import com.rosan.installer.domain.engine.exception.InstallException
 import com.rosan.installer.domain.session.model.ConfirmationRequestType
+import com.rosan.installer.domain.session.model.PlatformConfirmationOutcome
 import com.rosan.installer.domain.session.model.ProgressEntity
 import com.rosan.installer.domain.session.model.sessionIdOrNull
 import com.rosan.installer.domain.session.repository.InstallerSessionManager
@@ -248,6 +249,14 @@ class InstallerActivity :
                         Timber.w("Storage permission was denied.")
                         this.toast(R.string.enable_storage_permission_hint)
                     }
+                }
+                if (intent.isSystemConfirmAction()) {
+                    // No confirmation state exists yet, so report the end explicitly to the entry
+                    // activity that is waiting for this platform session.
+                    sessionManager.publishPlatformConfirmationOutcome(
+                        intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1),
+                        PlatformConfirmationOutcome.ENDED_WITHOUT_DECISION,
+                    )
                 }
                 session?.close()
                 finishWithInstallResultIfRequested()

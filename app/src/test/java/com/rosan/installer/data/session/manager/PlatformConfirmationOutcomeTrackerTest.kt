@@ -104,4 +104,14 @@ class PlatformConfirmationOutcomeTrackerTest {
         assertFalse(tracker.isTracked(2))
         assertTrue(tracker.isTracked(3))
     }
+
+    @Test
+    fun `current outcome is readable without collecting`() {
+        val tracker = PlatformConfirmationOutcomeTracker()
+        tracker.track(1)
+        assertNull(tracker.currentOutcome(1))
+
+        tracker.publish(1, PlatformConfirmationOutcome.DENIED)
+        assertEquals(PlatformConfirmationOutcome.DENIED, tracker.currentOutcome(1))
+    }
 }

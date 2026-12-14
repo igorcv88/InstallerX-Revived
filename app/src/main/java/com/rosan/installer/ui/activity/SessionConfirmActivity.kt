@@ -34,15 +34,22 @@ import timber.log.Timber
  * result route. It forwards the request to [InstallerActivity], waits for the decision, and then
  * returns it like the platform installer: [RESULT_OK] once the approval was submitted, otherwise
  * [RESULT_CANCELED]. The installation result itself is still delivered by the platform.
+ *
+ * If the caller's task comes back to the front while no decision was made, the request is
+ * forwarded again so the confirmation UI reappears; the pending session is not cancelled.
  */
 class SessionConfirmActivity :
     ComponentActivity(),
     KoinComponent {
     private companion object {
         const val KEY_FORWARDED = "forwarded"
+        const val KEY_REFORWARD_COUNT = "reforward_count"
 
-        // How long to wait for a decision after this activity is uncovered again before giving up.
-        const val UNCOVERED_GRACE_MS = 1_500L
+        // Lets a decision published while the confirmation UI was closing arrive first.
+        const val UNCOVERED_SETTLE_MS = 300L
+
+        // Guards against a confirmation UI that keeps closing without reporting a decision.
+        const val MAX_REFORWARDS = 3
     }
 
     private val sessionManager: InstallerSessionManager by inject()
@@ -50,6 +57,7 @@ class SessionConfirmActivity :
     private var platformSessionId = -1
     private var forwarded = false
     private var pausedAfterForward = false
+    private var reforwardCount = 0
     private var resultDelivered = false
     private var uncoveredJob: Job? = null
 
@@ -64,6 +72,7 @@ class SessionConfirmActivity :
         }
 
         forwarded = savedInstanceState?.getBoolean(KEY_FORWARDED) == true
+        reforwardCount = savedInstanceState?.getInt(KEY_REFORWARD_COUNT) ?: 0
         if (forwarded && !sessionManager.isPlatformConfirmationTracked(platformSessionId)) {
             // The process was recreated: nothing is left that could deliver a decision.
             Timber.w("SessionConfirmActivity: Lost confirmation state for session $platformSessionId")
@@ -98,13 +107,30 @@ class SessionConfirmActivity :
     override fun onResume() {
         super.onResume()
         if (!pausedAfterForward || resultDelivered) return
-        // The confirmation UI left without a decision reaching us (for example it moved to the
-        // background). Do not keep an invisible activity on top of the caller's task.
+        // The caller's task is in front again (for example through Recents) while the platform
+        // session still waits for a decision. Like the platform installer, keep the request alive
+        // and bring the confirmation UI back instead of cancelling a valid session.
         uncoveredJob?.cancel()
         uncoveredJob = lifecycleScope.launch {
-            delay(UNCOVERED_GRACE_MS)
-            Timber.w("SessionConfirmActivity: No decision for session $platformSessionId after returning to caller")
-            finishWithOutcome(null)
+            delay(UNCOVERED_SETTLE_MS)
+            sessionManager.currentPlatformConfirmationOutcome(platformSessionId)?.let {
+                finishWithOutcome(it)
+                return@launch
+            }
+            if (reforwardCount >= MAX_REFORWARDS) {
+                Timber.w(
+                    "SessionConfirmActivity: Confirmation UI for session $platformSessionId closed " +
+                        "$reforwardCount times without a decision. Returning RESULT_CANCELED.",
+                )
+                finishWithOutcome(null)
+                return@launch
+            }
+            reforwardCount++
+            Timber.d("SessionConfirmActivity: Bringing back confirmation for session $platformSessionId ($reforwardCount)")
+            val started = runCatching { startActivity(createForwardIntent()) }
+                .onFailure { Timber.e(it, "SessionConfirmActivity: Failed to bring back session $platformSessionId") }
+                .isSuccess
+            if (!started) finishWithOutcome(null)
         }
     }
 
@@ -117,6 +143,7 @@ class SessionConfirmActivity :
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(KEY_FORWARDED, forwarded)
+        outState.putInt(KEY_REFORWARD_COUNT, reforwardCount)
         super.onSaveInstanceState(outState)
     }
 
