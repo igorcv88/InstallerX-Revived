@@ -1,0 +1,146 @@
+name: Manual Signed APK
+
+# Owner-dispatched build of any branch/commit, signed with the shared release identity.
+# package: test -> com.rosan.installer.x.revived.test (installs beside the production build)
+#          prod -> com.rosan.installer.x.revived
+# Only the APK is published (no ZIP), for one day.
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: 'Package to build'
+        type: choice
+        options:
+          - test
+          - prod
+        default: test
+      build_type:
+        description: 'debug: no R8, names kept (OULG hooks rely on them); release: minified like a production build'
+        type: choice
+        options:
+          - debug
+          - release
+        default: debug
+      ref:
+        description: 'Branch, tag or commit to build (empty: the branch this runs from)'
+        required: false
+        default: ''
+
+concurrency:
+  group: manual-signed-apk-${{ inputs.package }}-${{ inputs.build_type }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  build:
+    name: Build and sign
+    if: github.actor == 'igorcv88'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: '25'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          build-scan-terms-of-use-url: "https://gradle.com/help/legal-terms-of-use"
+          build-scan-terms-of-use-agree: "yes"
+          build-scan-publish: false
+          cache-read-only: true
+
+      - name: Resolve package and variant
+        id: target
+        env:
+          PACKAGE: ${{ inputs.package }}
+          BUILD_TYPE: ${{ inputs.build_type }}
+        run: |
+          set -euo pipefail
+          case "$PACKAGE" in
+            test) echo "app_id=com.rosan.installer.x.revived.test" >> "$GITHUB_OUTPUT" ;;
+            prod) echo "app_id=com.rosan.installer.x.revived" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Unknown package: $PACKAGE"; exit 1 ;;
+          esac
+          case "$BUILD_TYPE" in
+            debug) echo "task=assemblePreviewDebug" >> "$GITHUB_OUTPUT"; echo "dir=Preview/debug" >> "$GITHUB_OUTPUT" ;;
+            release) echo "task=assemblePreviewRelease" >> "$GITHUB_OUTPUT"; echo "dir=Preview/release" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::Unknown build type: $BUILD_TYPE"; exit 1 ;;
+          esac
+          echo "sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      # keystore.properties is the build's own custom-signing hook (releaseCustom).
+      - name: Shared signing identity
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Required signing secret missing: $name" >&2
+              exit 1
+            fi
+          done
+          mkdir -p keystore
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > keystore/shared.jks
+          chmod 600 keystore/shared.jks
+          {
+            echo "storeFile=keystore/shared.jks"
+            echo "keyAlias=${KEY_ALIAS}"
+            echo "keyPassword=${KEY_PASSWORD}"
+            echo "storePassword=${STORE_PASSWORD}"
+          } > keystore.properties
+          chmod 600 keystore.properties
+
+      - name: Build
+        env:
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TASK: ${{ steps.target.outputs.task }}
+          APP_ID: ${{ steps.target.outputs.app_id }}
+        run: ./gradlew "$TASK" --no-configuration-cache -PAPP_ID="$APP_ID"
+
+      - name: Remove signing material
+        if: always()
+        run: rm -f keystore.properties keystore/shared.jks
+
+      - name: Verify signature and package
+        id: apk
+        env:
+          DIR: app/build/outputs/apk/${{ steps.target.outputs.dir }}
+          APP_ID: ${{ steps.target.outputs.app_id }}
+          OUT: InstallerX-${{ inputs.package }}-${{ inputs.build_type }}-${{ steps.target.outputs.sha }}-signed.apk
+        run: |
+          set -euo pipefail
+          SRC=$(find "$DIR" -maxdepth 1 -type f -name '*.apk' | head -n 1)
+          test -s "$SRC" || { echo "::error::No APK in $DIR"; ls -R app/build/outputs/apk; exit 1; }
+          mv "$SRC" "$OUT"
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$TOOLS/apksigner" verify --verbose --print-certs "$OUT"
+          BADGING=$("$TOOLS/aapt2" dump badging "$OUT" | head -n 1)
+          echo "$BADGING"
+          grep -q "name='$APP_ID'" <<< "$BADGING" || { echo "::error::Package is not $APP_ID"; exit 1; }
+          echo "file=$OUT" >> "$GITHUB_OUTPUT"
+
+      - name: Publish just the APK, without ZIP, for one day
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ steps.apk.outputs.file }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 1

@@ -105,6 +105,8 @@ jobs:
       - unit_tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      apk_artifact_id: ${{ steps.upload_apk.outputs['artifact-id'] }}
 
     steps:
       - name: Checkout code
@@ -135,11 +137,101 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./gradlew assemblePreviewDebug --no-configuration-cache -PAPP_ID="com.rosan.installer.x.revived.test"
 
+      # The owner's same-repository PRs get this APK re-signed by the isolated job below and the
+      # debug-signed copy deleted; other PRs keep it for a week, as before.
       - name: Upload Debug APK
+        id: upload_apk
         uses: actions/upload-artifact@v7
         with:
           name: pr-debug-apk-${{ github.event.pull_request.head.sha }}
           path: app/build/outputs/apk/Preview/debug/app-Preview-debug.apk
           if-no-files-found: error
-          retention-days: 7
+          retention-days: ${{ (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'igorcv88') && 1 || 7 }}
           archive: false
+
+  sign_pr_apk:
+    name: Sign temporary PR APK
+    needs: build_for_pr
+    # Only the owner's same-repository PRs; signing secrets never reach the runner that builds PR code.
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login == 'igorcv88'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Download the debug APK only (no checkout or code execution)
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build_for_pr.outputs.apk_artifact_id }}
+          path: ${{ runner.temp }}/unsigned
+
+      - name: Android signing tools
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;35.0.0'
+
+      - name: Re-sign with the shared release identity
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          OUT: InstallerX-test-PR${{ github.event.pull_request.number }}-signed.apk
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Required signing secret missing: $name" >&2
+              exit 1
+            fi
+          done
+          KEY_FILE="$RUNNER_TEMP/pr-signing.keystore"
+          trap 'rm -f "$KEY_FILE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          TOOLS="$ANDROID_HOME/build-tools/35.0.0"
+          APK=$(find "$RUNNER_TEMP/unsigned" -type f -name '*.apk' | head -n 1)
+          test -s "$APK"
+          "$TOOLS/zipalign" -P 16 -f 4 "$APK" "$RUNNER_TEMP/pr-aligned.apk"
+          "$TOOLS/apksigner" sign \
+            --ks "$KEY_FILE" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:STORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --out "$OUT" \
+            "$RUNNER_TEMP/pr-aligned.apk"
+          "$TOOLS/apksigner" verify --verbose --print-certs "$OUT"
+          "$TOOLS/aapt2" dump badging "$OUT" | head -n 1
+
+      - name: Publish just the APK, without ZIP, for one day
+        id: upload_signed
+        uses: actions/upload-artifact@v7
+        with:
+          path: InstallerX-test-PR${{ github.event.pull_request.number }}-signed.apk
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Remove the debug-signed and superseded PR APKs
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEBUG_ID: ${{ needs.build_for_pr.outputs.apk_artifact_id }}
+          SIGNED_ID: ${{ steps.upload_signed.outputs['artifact-id'] }}
+          SIGNED_NAME: InstallerX-test-PR${{ github.event.pull_request.number }}-signed.apk
+        run: |
+          set -euo pipefail
+          if [[ -n "$DEBUG_ID" ]]; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$DEBUG_ID" >/dev/null || echo '::warning::Debug APK expires within one day'
+          fi
+          if [[ -n "$SIGNED_ID" ]]; then
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" \
+              | jq -r --arg name "$SIGNED_NAME" '.artifacts[]? | select(.name == $name) | .id' \
+              | while read -r artifact_id; do
+                  if [[ "$artifact_id" != "$SIGNED_ID" ]]; then
+                    gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact_id" >/dev/null || echo '::warning::An older PR APK expires within one day'
+                  fi
+                done
+          fi
