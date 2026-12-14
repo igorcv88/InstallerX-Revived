@@ -72,6 +72,7 @@ import com.rosan.installer.ui.core.theme.middleShape
 import com.rosan.installer.ui.core.theme.singleShape
 import com.rosan.installer.ui.core.theme.topShape
 import com.rosan.installer.ui.feature.settings.history.HistoryBadgeType
+import com.rosan.installer.ui.feature.settings.history.HistoryStatusDisplay
 import com.rosan.installer.ui.feature.settings.history.HistoryViewAction
 import com.rosan.installer.ui.feature.settings.history.HistoryViewModel
 import com.rosan.installer.ui.feature.settings.history.HistoryViewState
@@ -79,6 +80,7 @@ import com.rosan.installer.ui.feature.settings.history.formatHistoryTime
 import com.rosan.installer.ui.feature.settings.history.historyAuthorizerText
 import com.rosan.installer.ui.feature.settings.history.historyBadgeType
 import com.rosan.installer.ui.feature.settings.history.labelRes
+import com.rosan.installer.ui.feature.settings.history.statusDisplay
 import com.rosan.installer.ui.md3.theme.getMaterial3AppBarColor
 import com.rosan.installer.ui.md3.theme.installerMaterial3BlurEffect
 import com.rosan.installer.ui.md3.theme.rememberMaterial3BlurBackdrop
@@ -404,10 +406,11 @@ private fun EmptyHistory(isHistoryEnabled: Boolean, modifier: Modifier = Modifie
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun HistoryRecordBriefCard(record: OperationHistoryModel, shape: Shape, showIndicator: Boolean, onClick: () -> Unit) {
-    val statusColor = when (record.status) {
-        OperationStatus.SUCCESS -> MaterialTheme.colorScheme.primary
-        OperationStatus.APPROVED -> MaterialTheme.colorScheme.onSurfaceVariant
-        OperationStatus.FAILED -> MaterialTheme.colorScheme.error
+    val statusDisplay = record.statusDisplay()
+    val statusColor = when (statusDisplay) {
+        HistoryStatusDisplay.SUCCESS -> MaterialTheme.colorScheme.primary
+        HistoryStatusDisplay.APPROVED -> MaterialTheme.colorScheme.onSurfaceVariant
+        HistoryStatusDisplay.FAILED -> MaterialTheme.colorScheme.error
     }
     val badgeType = record.historyBadgeType(LocalContext.current.packageName)
     val badgeColor = if (badgeType == HistoryBadgeType.DOWNGRADE) {
@@ -451,7 +454,7 @@ private fun HistoryRecordBriefCard(record: OperationHistoryModel, shape: Shape, 
                     }
                 }
                 Text(
-                    text = stringResource(record.status.labelRes()),
+                    text = stringResource(statusDisplay.labelRes()),
                     style = MaterialTheme.typography.labelLarge,
                     color = statusColor,
                     modifier = Modifier.padding(start = 12.dp),

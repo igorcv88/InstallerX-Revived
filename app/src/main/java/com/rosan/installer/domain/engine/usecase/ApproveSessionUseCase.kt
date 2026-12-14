@@ -53,7 +53,7 @@ class ApproveSessionUseCase(
             recordOperationHistory(
                 OperationHistoryModel(
                     operationType = OperationType.SESSION_CONFIRM,
-                    status = sessionConfirmationHistoryStatus(granted = granted, submitted = result.isSuccess),
+                    status = if (result.isSuccess && granted) OperationStatus.SUCCESS else OperationStatus.FAILED,
                     packageName = packageName,
                     appLabel = details?.appLabel?.toString(),
                     isFreshInstall = details?.isUpdate?.let { !it },
@@ -79,15 +79,4 @@ class ApproveSessionUseCase(
             Timber.e(e, "Failed to record session confirmation history for $packageName")
         }
     }
-}
-
-/**
- * A submitted approval only means the platform accepted the user's decision. The install can still
- * fail, or the session may already be gone (the platform ignores decisions for unknown sessions), so
- * it is never recorded as [OperationStatus.SUCCESS].
- */
-internal fun sessionConfirmationHistoryStatus(granted: Boolean, submitted: Boolean): OperationStatus = if (submitted && granted) {
-    OperationStatus.APPROVED
-} else {
-    OperationStatus.FAILED
 }

@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.rosan.installer.R
 import com.rosan.installer.domain.history.model.InstallMethod
+import com.rosan.installer.domain.history.model.OperationHistoryModel
 import com.rosan.installer.domain.history.model.OperationStatus
 import com.rosan.installer.domain.history.model.OperationType
 import com.rosan.installer.domain.history.model.VersionChange
@@ -21,11 +22,34 @@ fun OperationType.labelRes(): Int = when (this) {
     OperationType.SESSION_CONFIRM -> R.string.history_operation_session_confirm
 }
 
+/**
+ * How a history status is presented. A successful [OperationType.SESSION_CONFIRM] entry only
+ * records that a decision on a platform session was submitted, not that the package was installed
+ * (the platform also ignores decisions for sessions that are already gone), so it is shown as
+ * approved instead of as a success. The stored status stays [OperationStatus.SUCCESS], which keeps
+ * the database and backups readable by older versions.
+ */
+enum class HistoryStatusDisplay {
+    SUCCESS,
+    APPROVED,
+    FAILED,
+}
+
+fun OperationHistoryModel.statusDisplay(): HistoryStatusDisplay = when (status) {
+    OperationStatus.FAILED -> HistoryStatusDisplay.FAILED
+
+    OperationStatus.SUCCESS -> if (operationType == OperationType.SESSION_CONFIRM) {
+        HistoryStatusDisplay.APPROVED
+    } else {
+        HistoryStatusDisplay.SUCCESS
+    }
+}
+
 @StringRes
-fun OperationStatus.labelRes(): Int = when (this) {
-    OperationStatus.SUCCESS -> R.string.history_status_success
-    OperationStatus.FAILED -> R.string.history_status_failed
-    OperationStatus.APPROVED -> R.string.history_status_approved
+fun HistoryStatusDisplay.labelRes(): Int = when (this) {
+    HistoryStatusDisplay.SUCCESS -> R.string.history_status_success
+    HistoryStatusDisplay.APPROVED -> R.string.history_status_approved
+    HistoryStatusDisplay.FAILED -> R.string.history_status_failed
 }
 
 @StringRes
