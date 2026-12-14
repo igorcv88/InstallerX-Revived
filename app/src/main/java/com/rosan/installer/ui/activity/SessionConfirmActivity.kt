@@ -48,6 +48,9 @@ class SessionConfirmActivity :
 
     private var platformSessionId = -1
     private var forwarded = false
+
+    /** True once this activity holds one of the tracker's waiters for [platformSessionId]. */
+    private var registered = false
     private var resultDelivered = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,9 +70,11 @@ class SessionConfirmActivity :
             finishWithOutcome(null)
             return
         }
+        registered = forwarded
 
         if (!forwarded) {
             sessionManager.trackPlatformConfirmation(platformSessionId)
+            registered = true
             val started = runCatching { startActivity(createForwardIntent()) }
                 .onFailure { Timber.e(it, "SessionConfirmActivity: Failed to forward session $platformSessionId") }
                 .isSuccess
@@ -121,7 +126,7 @@ class SessionConfirmActivity :
         resultDelivered = true
         Timber.d("SessionConfirmActivity: Returning outcome=$outcome for session $platformSessionId")
         setResult(if (outcome == PlatformConfirmationOutcome.APPROVED) RESULT_OK else RESULT_CANCELED)
-        if (platformSessionId != -1) sessionManager.releasePlatformConfirmation(platformSessionId)
+        if (registered) sessionManager.releasePlatformConfirmation(platformSessionId)
         if (!isFinishing) finish()
     }
 

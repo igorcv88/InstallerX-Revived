@@ -114,4 +114,34 @@ class PlatformConfirmationOutcomeTrackerTest {
         tracker.publish(1, PlatformConfirmationOutcome.DENIED)
         assertEquals(PlatformConfirmationOutcome.DENIED, tracker.currentOutcome(1))
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `every activity started for the same session receives the decision`() = runTest(UnconfinedTestDispatcher()) {
+        val tracker = PlatformConfirmationOutcomeTracker()
+        tracker.track(1)
+        tracker.track(1)
+        val first = async { tracker.outcome(1).filterNotNull().first().also { tracker.release(1) } }
+        val second = async { tracker.outcome(1).filterNotNull().first().also { tracker.release(1) } }
+
+        assertTrue(tracker.publish(1, PlatformConfirmationOutcome.APPROVED))
+
+        assertEquals(PlatformConfirmationOutcome.APPROVED, first.await())
+        assertEquals(PlatformConfirmationOutcome.APPROVED, second.await())
+        assertFalse(tracker.isTracked(1))
+    }
+
+    @Test
+    fun `the outcome survives until the last waiter releases it`() {
+        val tracker = PlatformConfirmationOutcomeTracker()
+        tracker.track(1)
+        tracker.track(1)
+        tracker.publish(1, PlatformConfirmationOutcome.DENIED)
+
+        tracker.release(1)
+        assertEquals(PlatformConfirmationOutcome.DENIED, tracker.currentOutcome(1))
+
+        tracker.release(1)
+        assertFalse(tracker.isTracked(1))
+    }
 }
