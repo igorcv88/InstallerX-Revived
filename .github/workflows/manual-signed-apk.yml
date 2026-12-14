@@ -22,9 +22,13 @@ on:
         description: 'Branch, tag or commit to build (empty: the branch this runs from)'
         required: false
         default: ''
+  # Validates this workflow itself (debug and release) on the owner's PRs that change it.
+  pull_request:
+    paths:
+      - '.github/workflows/manual-signed-apk.yml'
 
 concurrency:
-  group: manual-signed-apk-${{ inputs.build_type }}
+  group: manual-signed-apk-${{ github.event_name }}-${{ inputs.build_type || github.event.pull_request.number }}
   cancel-in-progress: true
 
 permissions:
@@ -36,20 +40,25 @@ env:
 jobs:
   build:
     name: Build (no signing secrets)
-    if: github.repository != 'wxxsfxyzm/InstallerX-Revived' && github.actor == 'igorcv88'
+    if: >
+      github.repository != 'wxxsfxyzm/InstallerX-Revived' && (
+        (github.event_name == 'workflow_dispatch' && github.actor == 'igorcv88') ||
+        (github.event_name == 'pull_request' &&
+         github.event.pull_request.head.repo.full_name == github.repository &&
+         github.event.pull_request.user.login == 'igorcv88'))
+    strategy:
+      matrix:
+        build_type: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.build_type) || '["debug","release"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
       packages: read
-    outputs:
-      artifact_id: ${{ steps.upload.outputs['artifact-id'] }}
-      sha: ${{ steps.target.outputs.sha }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.ref }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -70,7 +79,7 @@ jobs:
       - name: Resolve variant
         id: target
         env:
-          BUILD_TYPE: ${{ inputs.build_type }}
+          BUILD_TYPE: ${{ matrix.build_type }}
         run: |
           set -euo pipefail
           case "$BUILD_TYPE" in
@@ -93,6 +102,7 @@ jobs:
           ./gradlew "$TASK" --no-configuration-cache -PAPP_ID="$TEST_APP_ID"
 
       - name: Collect the APK
+        id: collect
         env:
           DIR: app/build/outputs/apk/${{ steps.target.outputs.dir }}
         run: |
@@ -100,13 +110,14 @@ jobs:
           SRC=$(find "$DIR" -maxdepth 1 -type f -name '*.apk' | head -n 1)
           test -s "$SRC" || { echo "::error::No APK in $DIR"; ls -R app/build/outputs/apk; exit 1; }
           mkdir -p "$RUNNER_TEMP/out"
-          cp "$SRC" "$RUNNER_TEMP/out/unsigned-${{ github.run_id }}.apk"
+          DEST="$RUNNER_TEMP/out/unsigned-${{ matrix.build_type }}-$(git rev-parse --short=7 HEAD)-${{ github.run_id }}.apk"
+          cp "$SRC" "$DEST"
+          echo "file=$DEST" >> "$GITHUB_OUTPUT"
 
       - name: Hand over only the APK
-        id: upload
         uses: actions/upload-artifact@v7
         with:
-          path: ${{ runner.temp }}/out/unsigned-${{ github.run_id }}.apk
+          path: ${{ steps.collect.outputs.file }}
           archive: false
           if-no-files-found: error
           retention-days: 1
@@ -114,6 +125,9 @@ jobs:
   sign:
     name: Sign test APK (isolated)
     needs: build
+    strategy:
+      matrix:
+        build_type: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.build_type) || '["debug","release"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -123,7 +137,7 @@ jobs:
       - name: Download the APK only (no checkout or code execution)
         uses: actions/download-artifact@v8
         with:
-          artifact-ids: ${{ needs.build.outputs.artifact_id }}
+          pattern: unsigned-${{ matrix.build_type }}-*-${{ github.run_id }}.apk
           path: ${{ runner.temp }}/unsigned
 
       - name: Android signing tools
@@ -137,7 +151,8 @@ jobs:
         run: |
           set -euo pipefail
           TOOLS="$ANDROID_HOME/build-tools/35.0.0"
-          APK=$(find "$RUNNER_TEMP/unsigned" -type f -name '*.apk' | head -n 1)
+          [[ $(find "$RUNNER_TEMP/unsigned" -type f -name '*.apk' | wc -l) == 1 ]] || { echo "::error::Expected exactly one APK"; exit 1; }
+          APK=$(find "$RUNNER_TEMP/unsigned" -type f -name '*.apk')
           test -s "$APK" || { echo "::error::No APK handed over"; exit 1; }
           PKG=$("$TOOLS/aapt2" dump packagename "$APK")
           echo "package=$PKG"
@@ -145,7 +160,11 @@ jobs:
             echo "::error::Refusing to sign package '$PKG': only $TEST_APP_ID is signed by this fork"
             exit 1
           fi
+          NAME=$(basename "$APK" .apk)
           echo "apk=$APK" >> "$GITHUB_OUTPUT"
+          echo "handover=$NAME.apk" >> "$GITHUB_OUTPUT"
+          SHA=${NAME#unsigned-${{ matrix.build_type }}-}
+          echo "out=InstallerX-test-${{ matrix.build_type }}-${SHA%%-*}-signed.apk" >> "$GITHUB_OUTPUT"
 
       - name: Sign with the shared test identity and verify package and certificate
         env:
@@ -154,7 +173,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           APK: ${{ steps.input.outputs.apk }}
-          OUT: InstallerX-test-${{ inputs.build_type }}-${{ needs.build.outputs.sha }}-signed.apk
+          OUT: ${{ steps.input.outputs.out }}
         run: |
           set -euo pipefail
           for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
@@ -190,7 +209,7 @@ jobs:
       - name: Publish just the APK, without ZIP, for one day
         uses: actions/upload-artifact@v7
         with:
-          path: InstallerX-test-${{ inputs.build_type }}-${{ needs.build.outputs.sha }}-signed.apk
+          path: ${{ steps.input.outputs.out }}
           archive: false
           if-no-files-found: error
           retention-days: 1
@@ -199,7 +218,12 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          ID: ${{ needs.build.outputs.artifact_id }}
+          NAME: ${{ steps.input.outputs.handover }}
         run: |
-          [[ -z "$ID" ]] || gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$ID" >/dev/null \
-            || echo '::warning::The hand-over APK expires within one day'
+          [[ -n "$NAME" ]] || exit 0
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            | jq -r --arg n "$NAME" '.artifacts[] | select(.name == $n) | .id' \
+            | while read -r id; do
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" >/dev/null \
+                  || echo '::warning::The hand-over APK expires within one day'
+              done
