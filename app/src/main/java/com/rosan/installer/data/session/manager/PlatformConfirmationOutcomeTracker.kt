@@ -15,20 +15,26 @@ import kotlinx.coroutines.flow.update
  *
  * Only the first outcome published for a tracked session is kept. Later publications (for example
  * an "ended" notification emitted while closing after a decision) never overwrite it.
+ *
+ * The same confirmation intent can start more than one entry activity before a decision exists.
+ * Each [track] registers one waiter and each [release] drops one, so an outcome stays readable
+ * until every waiter that was registered for it has released it.
  */
 internal class PlatformConfirmationOutcomeTracker(private val maxEntries: Int = MAX_ENTRIES) {
     private sealed interface Entry {
-        data object Pending : Entry
+        val waiters: Int
 
-        data class Done(val outcome: PlatformConfirmationOutcome) : Entry
+        data class Pending(override val waiters: Int) : Entry
+
+        data class Done(val outcome: PlatformConfirmationOutcome, override val waiters: Int) : Entry
     }
 
     private val entries = MutableStateFlow<Map<Int, Entry>>(emptyMap())
 
     fun track(sessionId: Int) {
         entries.update { current ->
-            if (current[sessionId] is Entry.Pending) return@update current
-            prune(current - sessionId) + (sessionId to Entry.Pending)
+            val waiters = (current[sessionId]?.waiters ?: 0) + 1
+            prune(current - sessionId) + (sessionId to Entry.Pending(waiters))
         }
     }
 
@@ -40,7 +46,7 @@ internal class PlatformConfirmationOutcomeTracker(private val maxEntries: Int = 
         entries.update { current ->
             if (current[sessionId] !is Entry.Pending) return@update current
             published = true
-            current + (sessionId to Entry.Done(outcome))
+            current + (sessionId to Entry.Done(outcome, current.getValue(sessionId).waiters))
         }
         return published
     }
@@ -51,9 +57,17 @@ internal class PlatformConfirmationOutcomeTracker(private val maxEntries: Int = 
 
     fun currentOutcome(sessionId: Int): PlatformConfirmationOutcome? = (entries.value[sessionId] as? Entry.Done)?.outcome
 
+    /** Drops one waiter; a completed entry is removed once its last waiter has released it. */
     fun release(sessionId: Int) {
         entries.update { current ->
-            if (current[sessionId] is Entry.Done) current - sessionId else current
+            when (val entry = current[sessionId]) {
+                null -> current
+
+                is Entry.Pending -> current + (sessionId to entry.copy(waiters = (entry.waiters - 1).coerceAtLeast(0)))
+
+                is Entry.Done ->
+                    if (entry.waiters <= 1) current - sessionId else current + (sessionId to entry.copy(waiters = entry.waiters - 1))
+            }
         }
     }
 
