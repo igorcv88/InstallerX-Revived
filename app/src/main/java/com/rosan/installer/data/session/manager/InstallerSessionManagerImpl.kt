@@ -6,11 +6,15 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
 import com.rosan.installer.data.session.repository.InstallerSessionRepositoryImpl
+import com.rosan.installer.domain.session.model.ConfirmationState
+import com.rosan.installer.domain.session.model.PlatformConfirmationOutcome
+import com.rosan.installer.domain.session.model.sessionIdOrNull
 import com.rosan.installer.domain.session.repository.InstallerSessionManager
 import com.rosan.installer.domain.session.repository.InstallerSessionRepository
 import com.rosan.installer.framework.service.InstallerService
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.Flow
 import timber.log.Timber
 
 /**
@@ -26,6 +30,7 @@ class InstallerSessionManagerImpl(private val context: Context) : InstallerSessi
     private val foregroundInstallQueue = ArrayDeque<Intent>()
     private val foregroundConfirmationQueue = ArrayDeque<Pair<Intent, Int>>()
     private val foregroundUninstallQueue = ArrayDeque<Intent>()
+    private val platformConfirmations = PlatformConfirmationOutcomeTracker()
 
     /**
      * Retrieves an existing session or creates a new one.
@@ -43,6 +48,7 @@ class InstallerSessionManagerImpl(private val context: Context) : InstallerSessi
 
         // Define cleanup action: remove from map when session closes
         val onCloseAction: () -> Unit = {
+            sessions[newId]?.let(::releaseUndecidedPlatformConfirmation)
             remove(newId)
         }
 
@@ -116,6 +122,36 @@ class InstallerSessionManagerImpl(private val context: Context) : InstallerSessi
         foregroundUninstallQueue.removeFirstOrNull()?.also {
             Timber.d("InstallerSessionManager: Foreground uninstall dequeued. Pending count=${foregroundUninstallQueue.size}")
         }
+    }
+
+    override fun trackPlatformConfirmation(sessionId: Int) {
+        platformConfirmations.track(sessionId)
+        Timber.d("InstallerSessionManager: Tracking platform confirmation $sessionId")
+    }
+
+    override fun isPlatformConfirmationTracked(sessionId: Int): Boolean = platformConfirmations.isTracked(sessionId)
+
+    override fun publishPlatformConfirmationOutcome(sessionId: Int, outcome: PlatformConfirmationOutcome) {
+        if (platformConfirmations.publish(sessionId, outcome)) {
+            Timber.d("InstallerSessionManager: Platform confirmation $sessionId outcome=$outcome")
+        }
+    }
+
+    override fun platformConfirmationOutcome(sessionId: Int): Flow<PlatformConfirmationOutcome?> = platformConfirmations.outcome(sessionId)
+
+    override fun releasePlatformConfirmation(sessionId: Int) {
+        platformConfirmations.release(sessionId)
+    }
+
+    /**
+     * A repository that closes while a platform confirmation is still undecided (error, unverified
+     * caller, dismissed UI) must release the entry activity waiting for that decision.
+     */
+    private fun releaseUndecidedPlatformConfirmation(repo: InstallerSessionRepositoryImpl) {
+        val state = repo.confirmationState.value
+        if (state is ConfirmationState.Completed) return
+        val platformSessionId = state.sessionIdOrNull() ?: return
+        publishPlatformConfirmationOutcome(platformSessionId, PlatformConfirmationOutcome.ENDED_WITHOUT_DECISION)
     }
 
     /**

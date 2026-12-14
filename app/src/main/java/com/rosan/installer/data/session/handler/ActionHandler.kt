@@ -42,10 +42,12 @@ import com.rosan.installer.domain.session.model.ConfirmationRequest
 import com.rosan.installer.domain.session.model.ConfirmationRequestType
 import com.rosan.installer.domain.session.model.ConfirmationState
 import com.rosan.installer.domain.session.model.InstallResult
+import com.rosan.installer.domain.session.model.PlatformConfirmationOutcome
 import com.rosan.installer.domain.session.model.ProgressEntity
 import com.rosan.installer.domain.session.model.SelectInstallEntity
 import com.rosan.installer.domain.session.model.UnarchiveErrorInfo
 import com.rosan.installer.domain.session.model.sessionIdOrNull
+import com.rosan.installer.domain.session.repository.InstallerSessionManager
 import com.rosan.installer.domain.session.repository.NetworkResolver
 import com.rosan.installer.domain.settings.model.config.Authorizer
 import com.rosan.installer.domain.settings.model.config.BiometricAuthMode
@@ -105,6 +107,7 @@ class ActionHandler(override val scope: CoroutineScope, override val session: In
     private val processUninstall by inject<ProcessUninstallUseCase>()
     private val getSessionConfirmationDetails by inject<GetSessionConfirmationDetailsUseCase>()
     private val approveSession by inject<ApproveSessionUseCase>()
+    private val sessionManager by inject<InstallerSessionManager>()
 
     // Cache directory
     private val cacheDirectory = File(context.cacheDir, "installer_sessions/$sessionId")
@@ -161,6 +164,10 @@ class ActionHandler(override val scope: CoroutineScope, override val session: In
             Timber.e(error, "${action::class.simpleName} failed")
             if (action is InstallerSessionRepositoryImpl.Action.ResolveConfirmInstall) {
                 session.confirmationState.value = ConfirmationState.Idle
+                sessionManager.publishPlatformConfirmationOutcome(
+                    action.request.sessionId,
+                    PlatformConfirmationOutcome.ENDED_WITHOUT_DECISION,
+                )
             }
             val message = error.getErrorMessage(context)
             val emitted = session.toastEvents.tryEmit(message)
@@ -899,6 +906,10 @@ class ActionHandler(override val scope: CoroutineScope, override val session: In
             throw error
         }
         session.confirmationState.value = ConfirmationState.Completed(sessionId)
+        sessionManager.publishPlatformConfirmationOutcome(
+            sessionId,
+            if (granted) PlatformConfirmationOutcome.APPROVED else PlatformConfirmationOutcome.DENIED,
+        )
 
         if (granted && session.config.toastMode != ToastMode.Disable) {
             val sourceLabel = detailsBeforeApprove.sourceAppLabel

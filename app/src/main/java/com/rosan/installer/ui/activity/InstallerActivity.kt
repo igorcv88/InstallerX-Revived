@@ -145,7 +145,7 @@ class InstallerActivity :
             }
 
             intent.isSystemConfirmAction() -> {
-                confirmCallerUid = launchedFromUidCompat()
+                confirmCallerUid = intent.resolveConfirmCallerUid(launchedFromUidCompat())
             }
 
             !intent.isSystemConfirmAction() -> {
@@ -272,7 +272,7 @@ class InstallerActivity :
         }
 
         val isSystemConfirmAction = intent.isSystemConfirmAction()
-        val incomingCallerUid = if (isSystemConfirmAction) currentCallerUid() else Process.INVALID_UID
+        val incomingCallerUid = if (isSystemConfirmAction) intent.resolveConfirmCallerUid(currentCallerUid()) else Process.INVALID_UID
 
         super.onNewIntent(intent)
 
@@ -604,6 +604,17 @@ class InstallerActivity :
     } else {
         Process.INVALID_UID
     }
+
+    private fun Intent.resolveConfirmCallerUid(platformCallerUid: Int): Int = ConfirmCallerIdentity.resolve(
+        platformCallerUid = platformCallerUid,
+        selfUid = Process.myUid(),
+        forwardedCallerUid = if (hasExtra(ConfirmCallerIdentity.EXTRA_FORWARDED_CALLER_UID)) {
+            getIntExtra(ConfirmCallerIdentity.EXTRA_FORWARDED_CALLER_UID, Process.INVALID_UID)
+        } else {
+            null
+        },
+        invalidUid = Process.INVALID_UID,
+    )
 
     private fun handleUnknownSourceInstallPermission(progress: ProgressEntity) {
         if (progress !is ProgressEntity.InstallWaitingUnknownSource) {
