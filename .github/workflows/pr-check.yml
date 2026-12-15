@@ -24,7 +24,9 @@ jobs:
 
     steps:
       - name: Check PR target branch
+        # Upstream's contribution rule; the fork's owner may target its own main.
         if: >
+          github.repository == 'wxxsfxyzm/InstallerX-Revived' &&
           github.event.pull_request.base.ref == 'main' &&
           github.event.pull_request.user.login != 'wxxsfxyzm'
         run: |
