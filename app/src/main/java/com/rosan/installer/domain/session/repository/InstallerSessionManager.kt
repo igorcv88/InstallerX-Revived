@@ -3,6 +3,8 @@
 package com.rosan.installer.domain.session.repository
 
 import android.content.Intent
+import com.rosan.installer.domain.session.model.PlatformConfirmationOutcome
+import kotlinx.coroutines.flow.Flow
 
 interface InstallerSessionManager {
     fun getOrCreate(id: String?): InstallerSessionRepository
@@ -13,4 +15,12 @@ interface InstallerSessionManager {
     fun takeNextForegroundConfirmation(): Pair<Intent, Int>?
     fun enqueueForegroundUninstall(intent: Intent)
     fun takeNextForegroundUninstall(): Intent?
+
+    /** Starts tracking the decision for a platform confirmation forwarded by an entry activity. */
+    fun trackPlatformConfirmation(sessionId: Int)
+    fun isPlatformConfirmationTracked(sessionId: Int): Boolean
+    fun publishPlatformConfirmationOutcome(sessionId: Int, outcome: PlatformConfirmationOutcome)
+    fun platformConfirmationOutcome(sessionId: Int): Flow<PlatformConfirmationOutcome?>
+    fun currentPlatformConfirmationOutcome(sessionId: Int): PlatformConfirmationOutcome?
+    fun releasePlatformConfirmation(sessionId: Int)
 }

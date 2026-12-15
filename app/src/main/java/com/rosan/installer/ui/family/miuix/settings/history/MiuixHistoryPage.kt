@@ -53,12 +53,14 @@ import com.rosan.installer.ui.family.miuix.widgets.InstallerMiuixTopAppBar
 import com.rosan.installer.ui.family.miuix.widgets.InstallerMiuixTopBarIconButton
 import com.rosan.installer.ui.family.miuix.widgets.installerMiuixTopBarScroll
 import com.rosan.installer.ui.feature.settings.history.HistoryBadgeType
+import com.rosan.installer.ui.feature.settings.history.HistoryStatusDisplay
 import com.rosan.installer.ui.feature.settings.history.HistoryViewAction
 import com.rosan.installer.ui.feature.settings.history.HistoryViewModel
 import com.rosan.installer.ui.feature.settings.history.formatHistoryTime
 import com.rosan.installer.ui.feature.settings.history.historyAuthorizerText
 import com.rosan.installer.ui.feature.settings.history.historyBadgeType
 import com.rosan.installer.ui.feature.settings.history.labelRes
+import com.rosan.installer.ui.feature.settings.history.statusDisplay
 import com.rosan.installer.ui.miuix.icons.AppMiuixIcons
 import com.rosan.installer.ui.miuix.theme.rememberMiuixBlurBackdrop
 import com.rosan.installer.ui.miuix.widgets.InstallerMiuixBackdropSurface
@@ -428,10 +430,11 @@ private fun EmptyHistory(isHistoryEnabled: Boolean, modifier: Modifier = Modifie
 
 @Composable
 private fun HistoryRecordBriefCard(record: OperationHistoryModel, showIndicator: Boolean, onClick: () -> Unit) {
-    val statusColor = if (record.status == OperationStatus.SUCCESS) {
-        MiuixTheme.colorScheme.primary
-    } else {
-        MiuixTheme.colorScheme.error
+    val statusDisplay = record.statusDisplay()
+    val statusColor = when (statusDisplay) {
+        HistoryStatusDisplay.SUCCESS -> MiuixTheme.colorScheme.primary
+        HistoryStatusDisplay.APPROVED -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+        HistoryStatusDisplay.FAILED -> MiuixTheme.colorScheme.error
     }
     val badgeType = record.historyBadgeType(LocalContext.current.packageName)
     val badgeColor = if (badgeType == HistoryBadgeType.DOWNGRADE) {
@@ -472,7 +475,7 @@ private fun HistoryRecordBriefCard(record: OperationHistoryModel, showIndicator:
                 }
             }
             Text(
-                text = stringResource(record.status.labelRes()),
+                text = stringResource(statusDisplay.labelRes()),
                 style = MiuixTheme.textStyles.subtitle,
                 color = statusColor,
                 fontWeight = FontWeight.Medium,

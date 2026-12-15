@@ -34,6 +34,7 @@ import com.rosan.installer.domain.device.provider.DeviceCapabilityProvider
 import com.rosan.installer.domain.device.provider.PermissionChecker
 import com.rosan.installer.domain.engine.exception.InstallException
 import com.rosan.installer.domain.session.model.ConfirmationRequestType
+import com.rosan.installer.domain.session.model.PlatformConfirmationOutcome
 import com.rosan.installer.domain.session.model.ProgressEntity
 import com.rosan.installer.domain.session.model.sessionIdOrNull
 import com.rosan.installer.domain.session.repository.InstallerSessionManager
@@ -145,7 +146,7 @@ class InstallerActivity :
             }
 
             intent.isSystemConfirmAction() -> {
-                confirmCallerUid = launchedFromUidCompat()
+                confirmCallerUid = intent.resolveConfirmCallerUid(launchedFromUidCompat())
             }
 
             !intent.isSystemConfirmAction() -> {
@@ -249,6 +250,14 @@ class InstallerActivity :
                         this.toast(R.string.enable_storage_permission_hint)
                     }
                 }
+                if (intent.isSystemConfirmAction()) {
+                    // No confirmation state exists yet, so report the end explicitly to the entry
+                    // activity that is waiting for this platform session.
+                    sessionManager.publishPlatformConfirmationOutcome(
+                        intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1),
+                        PlatformConfirmationOutcome.ENDED_WITHOUT_DECISION,
+                    )
+                }
                 session?.close()
                 finishWithInstallResultIfRequested()
             },
@@ -272,7 +281,7 @@ class InstallerActivity :
         }
 
         val isSystemConfirmAction = intent.isSystemConfirmAction()
-        val incomingCallerUid = if (isSystemConfirmAction) currentCallerUid() else Process.INVALID_UID
+        val incomingCallerUid = if (isSystemConfirmAction) intent.resolveConfirmCallerUid(currentCallerUid()) else Process.INVALID_UID
 
         super.onNewIntent(intent)
 
@@ -604,6 +613,17 @@ class InstallerActivity :
     } else {
         Process.INVALID_UID
     }
+
+    private fun Intent.resolveConfirmCallerUid(platformCallerUid: Int): Int = ConfirmCallerIdentity.resolve(
+        platformCallerUid = platformCallerUid,
+        selfUid = Process.myUid(),
+        forwardedCallerUid = if (hasExtra(ConfirmCallerIdentity.EXTRA_FORWARDED_CALLER_UID)) {
+            getIntExtra(ConfirmCallerIdentity.EXTRA_FORWARDED_CALLER_UID, Process.INVALID_UID)
+        } else {
+            null
+        },
+        invalidUid = Process.INVALID_UID,
+    )
 
     private fun handleUnknownSourceInstallPermission(progress: ProgressEntity) {
         if (progress !is ProgressEntity.InstallWaitingUnknownSource) {
