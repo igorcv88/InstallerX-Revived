@@ -136,8 +136,10 @@ jobs:
       - pre_job
       - format_check
       - unit_tests
-    # Build only after unit tests pass and the run is not skipped.
+    # Build only after unit tests pass and the run is not skipped. The APK carries the production
+    # package, so forks run only the style and test checks above.
     if: |
+      github.repository == 'wxxsfxyzm/InstallerX-Revived' &&
       needs.pre_job.outputs.should_skip != 'true' &&
       !contains(github.event.head_commit.message, '[skip dev]')
     runs-on: ubuntu-latest
